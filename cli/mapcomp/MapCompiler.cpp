@@ -198,6 +198,8 @@ Error MapCompiler::SaveToBuffer(std::vector<uint8_t> &buffer)
         }
     }
 
+    bool skipLighting = lights.empty();
+
     std::vector<BrushMeshBuilder> mapMeshBuilders{};
     std::vector<BrushCollisionBuilder> collisionBuilders{};
     for (const Brush &brush: map.brushes)
@@ -210,6 +212,10 @@ Error MapCompiler::SaveToBuffer(std::vector<uint8_t> &buffer)
             const LevelMaterialAsset mapMaterial = GetMapMaterial(face.material);
             if (!mapMaterial.HasFlags(LevelMaterialAsset::FLAG_INVISIBLE))
             {
+                if (mapMaterial.emissive > std::numeric_limits<float>::epsilon())
+                {
+                    skipLighting = false;
+                }
                 if (!brushMeshBuilders.contains(face.material))
                 {
                     brushMeshBuilders.emplace(face.material,
@@ -232,7 +238,7 @@ Error MapCompiler::SaveToBuffer(std::vector<uint8_t> &buffer)
     Logger::Info("Level has {} physics meshes", collisionBuilders.size());
     Logger::Info("Level has {} lights", lights.size());
 
-    const bool skipLighting = lights.empty() || settings.skipLighting;
+    skipLighting |= settings.skipLighting;
 
     glm::uvec2 lightmapSize{1};
     if (!skipLighting && !LightmapPacker::CalculateLightmapUvs(lightmapSize, mapMeshBuilders, pathManager))
