@@ -1143,7 +1143,6 @@ bool LightBaker::CreateBLAS(const ActorDefinitionManager &definitionManager,
                 }
 
                 glm::mat4 transformMatrix = actor.GetTransformMatrix();
-                transformMatrix = glm::translate(transformMatrix, component.centerOffset);
 
                 const VkDeviceOrHostAddressConstKHR vertexDataAddress = {
                     .deviceAddress = lunaGetBufferDeviceAddress(context.device, vertexBuffer),
