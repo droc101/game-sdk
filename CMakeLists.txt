@@ -27,7 +27,6 @@ set(CMAKE_PLATFORM_NO_VERSIONED_SONAME ON)
 if (WIN32)
     message(STATUS "Win32 detected")
     set(CMAKE_AUTO_RCC ON)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mwindows")
     execute_process(
             COMMAND cygpath -w /ucrt64
             OUTPUT_VARIABLE MINGW_PATH
@@ -42,6 +41,7 @@ if (WIN32)
             zlib1.dll
             libminizip-1.dll
             libbz2-1.dll
+            libz-1.dll
     )
 
     add_custom_target(copydlls ALL
