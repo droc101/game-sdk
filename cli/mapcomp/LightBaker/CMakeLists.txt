@@ -3,7 +3,7 @@ set(CMAKE_CXX_STANDARD 23)
 FetchContent_Declare(
         Luna
         GIT_REPOSITORY https://github.com/NBT22/Luna
-        GIT_TAG b374cb2f6c479abe02dd4a882da7789528248e44
+        GIT_TAG a90acda57af91ae6e3492c437ca10c45ed99e6bd
         GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(Luna)
