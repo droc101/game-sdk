@@ -172,6 +172,10 @@ add_library(assets SHARED
         include/libassets/type/Axis.h
         src/type/Axis.cpp
         src/util/Error.cpp
+        src/util/Sphere.cpp
+        include/libassets/util/Sphere.h
+        src/util/BoundingSphere.cpp
+        include/libassets/util/BoundingSphere.h
 )
 
 target_precompile_headers(assets PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/pch/pch.h>")

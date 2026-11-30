@@ -9,23 +9,22 @@
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include <cassert>
-#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <fstream>
 #include <glm/glm.hpp>
-#include <libassets/type/BoundingBox.h>
 #include <libassets/type/ModelLod.h>
 #include <libassets/type/ModelVertex.h>
+#include <libassets/util/BoundingSphere.h>
 #include <libassets/util/DataReader.h>
 #include <libassets/util/DataWriter.h>
 #include <libassets/util/Error.h>
 #include <libassets/util/LightmapHelpers.hpp>
 #include <libassets/util/Logger.h>
-#include <limits>
-#include <numeric>
+#include <libassets/util/Sphere.h>
+#include <random>
 #include <stb_rect_pack.h>
 #include <string>
 #include <unordered_map>
@@ -112,7 +111,7 @@ ModelLod::ModelLod(const std::string &filePath, const float distance, Error &sta
 
     std::erase_if(components, [](const ModelComponent &component) -> bool { return component.indices.size() < 3; });
 
-    for (ModelComponent &component: components)
+    for (const ModelComponent &component: components)
     {
         totalIndexCount += component.indices.size();
     }
@@ -175,15 +174,9 @@ void ModelLod::Write(DataWriter &writer) const
         writer.Write<uint32_t>(component.indices.size());
         writer.WriteBuffer<uint32_t>(component.indices);
 
-        glm::vec3 minPoint{std::numeric_limits<float>::max()};
-        glm::vec3 maxPoint{std::numeric_limits<float>::lowest()};
-        for (const uint32_t index: component.indices)
-        {
-            minPoint = glm::min(minPoint, vertices.at(index).position);
-            maxPoint = glm::max(maxPoint, vertices.at(index).position);
-        }
-        writer.WriteVec3((minPoint + maxPoint) * 0.5f);
-        writer.Write<float>(glm::length((maxPoint - minPoint) * 0.5f));
+        const Sphere boundingSphere = CalculateBoundingSphere(component);
+        writer.WriteVec3(boundingSphere.Origin());
+        writer.Write<float>(boundingSphere.Radius());
     }
 }
 
@@ -212,7 +205,6 @@ bool ModelLod::CalculateLightmapUvs()
         }
     }
 
-    glm::uvec2 lightmapSize{};
     if (!LightmapHelpers::FitLightmap(rects, lightmapSize))
     {
         return false;
@@ -261,4 +253,24 @@ void ModelLod::Scale(const glm::vec3 by)
     {
         vertex.position *= by;
     }
+}
+
+Sphere ModelLod::CalculateBoundingSphere(const ModelComponent &component) const
+{
+    std::vector<bool> addedVertices(vertices.size());
+    std::vector<glm::vec3> deduplicatedVertices;
+    deduplicatedVertices.reserve(vertices.size());
+    for (const uint32_t index: component.indices)
+    {
+        if (!addedVertices.at(index))
+        {
+            addedVertices.at(index) = true;
+            deduplicatedVertices.emplace_back(vertices.at(index).position);
+        }
+    }
+
+    std::minstd_rand generator{425}; // NOLINT(*-msc51-cpp) Intentionally want it to be predictable
+    std::ranges::shuffle(deduplicatedVertices, generator);
+
+    return static_cast<Sphere>(BoundingSphere(std::move(deduplicatedVertices)));
 }

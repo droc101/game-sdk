@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <libassets/type/ModelVertex.h>
+#include <libassets/util/Sphere.h>
 #include <libassets/util/DataReader.h>
 #include <libassets/util/DataWriter.h>
 #include <libassets/util/Error.h>
@@ -45,4 +46,6 @@ class ModelLod
         void FlipVerticalUVs();
 
         void Scale(glm::vec3 by);
+
+        [[nodiscard]] Sphere CalculateBoundingSphere(const ModelComponent &component) const;
 };
