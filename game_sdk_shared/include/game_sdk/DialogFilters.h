@@ -44,10 +44,10 @@ class DialogFilters
 
         // mdledit
         static inline const std::vector<SDL_DialogFileFilter> STANDARD_MODEL_FILTERS = {
-            SDL_DialogFileFilter{.name = "3D Models (obj, fbx, gltf, dae)", .pattern = "obj;fbx;gltf;dae"},
+            SDL_DialogFileFilter{.name = "3D Models (obj, fbx, gltf, glb, dae)", .pattern = "obj;fbx;gltf;glb;dae"},
             SDL_DialogFileFilter{.name = "Wavefront OBJ Models", .pattern = "obj"},
             SDL_DialogFileFilter{.name = "FBX Models", .pattern = "fbx"},
-            SDL_DialogFileFilter{.name = "glTF/glTF2.0 Models", .pattern = "gltf"},
+            SDL_DialogFileFilter{.name = "glTF/glTF2.0 Models", .pattern = "gltf;glb"},
             SDL_DialogFileFilter{.name = "Collada Models", .pattern = "dae"},
         };
         static inline const std::vector<SDL_DialogFileFilter> OBJ_FILTERS = {

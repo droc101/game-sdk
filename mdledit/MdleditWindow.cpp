@@ -44,10 +44,9 @@ bool MdleditWindow::Init()
         OpenGmdl(openPath);
     } else
     {
-        const std::string &importPath = WindowManager::Get().GetArgumentParser().GetFileArgument({".obj",
-                                                                                                  ".fbx",
-                                                                                                  ".gltf",
-                                                                                                  ".dae"});
+        const std::string &importPath = WindowManager::Get()
+                                                .GetArgumentParser()
+                                                .GetFileArgument({".obj", ".fbx", ".gltf", ".glb", ".dae"});
         if (!importPath.empty())
         {
             ImportModel(importPath);
@@ -65,6 +64,7 @@ void MdleditWindow::FileDropped(const std::string &filePath)
     } else if (filePath.ends_with(".obj") ||
                filePath.ends_with(".fbx") ||
                filePath.ends_with(".gltf") ||
+               filePath.ends_with(".glb") ||
                filePath.ends_with("dae"))
     {
         ImportModel(filePath);
