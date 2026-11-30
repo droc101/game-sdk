@@ -18,8 +18,6 @@ class ModelLod
         struct ModelComponent
         {
                 std::vector<uint32_t> indices;
-                glm::vec3 centerOffset;
-                float radius;
         };
 
         ModelLod() = default;

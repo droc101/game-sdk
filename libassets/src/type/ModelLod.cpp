@@ -50,9 +50,9 @@ ModelLod::ModelLod(DataReader &reader, const uint32_t componentCount)
         const uint32_t indexCount = reader.Read<uint32_t>();
         std::vector<uint32_t> indices;
         reader.ReadToVector<uint32_t>(indices, indexCount);
-        const glm::vec3 centerOffset = reader.ReadVec3();
-        const float radius = reader.Read<float>();
-        components.emplace_back(std::move(indices), centerOffset, radius);
+        (void)reader.ReadVec3();
+        reader.Skip<float>();
+        components.emplace_back(std::move(indices));
         totalIndexCount += indexCount;
     }
 }
@@ -114,16 +114,7 @@ ModelLod::ModelLod(const std::string &filePath, const float distance, Error &sta
 
     for (ModelComponent &component: components)
     {
-        glm::vec3 minPoint{std::numeric_limits<float>::max()};
-        glm::vec3 maxPoint{std::numeric_limits<float>::lowest()};
-        for (const uint32_t index: component.indices)
-        {
-            minPoint = glm::min(minPoint, vertices.at(index).position);
-            maxPoint = glm::max(maxPoint, vertices.at(index).position);
-            totalIndexCount++;
-        }
-        component.centerOffset = (minPoint + maxPoint) * 0.5f;
-        component.radius = glm::length((maxPoint - minPoint) * 0.5f);
+        totalIndexCount += component.indices.size();
     }
 
     status = Errors::OK;
@@ -183,8 +174,16 @@ void ModelLod::Write(DataWriter &writer) const
     {
         writer.Write<uint32_t>(component.indices.size());
         writer.WriteBuffer<uint32_t>(component.indices);
-        writer.WriteVec3(component.centerOffset);
-        writer.Write<float>(component.radius);
+
+        glm::vec3 minPoint{std::numeric_limits<float>::max()};
+        glm::vec3 maxPoint{std::numeric_limits<float>::lowest()};
+        for (const uint32_t index: component.indices)
+        {
+            minPoint = glm::min(minPoint, vertices.at(index).position);
+            maxPoint = glm::max(maxPoint, vertices.at(index).position);
+        }
+        writer.WriteVec3((minPoint + maxPoint) * 0.5f);
+        writer.Write<float>(glm::length((maxPoint - minPoint) * 0.5f));
     }
 }
 
