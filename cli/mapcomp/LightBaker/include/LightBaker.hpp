@@ -5,18 +5,12 @@
 #pragma once
 
 #include <cstdint>
-#include <libassets/type/Actor.h>
-#include <libassets/type/ModelLod.h>
-#include <libassets/util/ActorDefinitionManager.h>
-#include <libassets/util/SearchPathManager.h>
 #include <luna/lunaTypes.h>
 #include <vector>
 #include <vulkan/vulkan_core.h>
 #include "AccelerationStructure.hpp"
-#include "BrushMeshBuilder.h"
-#include "Light.h"
-#include "Lightmap.hpp"
-#include "ShaderLight.hpp"
+#include "Lightmaps.hpp"
+#include "Scene.hpp"
 #include "VulkanContext.hpp"
 
 class LightBaker
@@ -29,10 +23,7 @@ class LightBaker
 
         /// @warning The @c context reference must outlive the constructed @c LightBaker
         LightBaker(VulkanContext &context,
-                   const ActorDefinitionManager &definitionManager,
-                   const std::vector<BrushMeshBuilder> &meshBuilders,
-                   const std::vector<Actor> &actors,
-                   const std::vector<Light> &lights,
+                   Scene scene,
                    glm::uvec2 lightmapSize,
                    uint32_t bounceCount,
                    uint32_t sampleCount);
@@ -47,18 +38,7 @@ class LightBaker
             return VulkanContext::CheckResult(result);
         }
 
-        bool CreateVertexAndIndexBuffers(const std::vector<BrushMeshBuilder> &meshBuilders);
-
-        bool PrecomputeLuxelInformation();
-
         bool CacheEmissiveLuxelIndices();
-
-        [[nodiscard]] LunaBuffer CreateLodVertexBufferForBLAS(const ModelLod &lod) const;
-
-        /// Create the bottom-level acceleration structures
-        bool CreateBLAS(const ActorDefinitionManager &definitionManager,
-                        const std::vector<BrushMeshBuilder> &meshBuilders,
-                        const std::vector<Actor> &actors);
 
         /// Create the top-level acceleration structures
         bool CreateTLAS();
@@ -82,8 +62,8 @@ class LightBaker
 
         /// The Vulkan context to use for baking
         VulkanContext &context;
-        /// The number of lights
-        const uint32_t lightCount;
+        /// The scene to bake
+        Scene scene;
         /// The size of the lightmap
         const glm::uvec2 lightmapSize;
         /// The number of indirect lighting bounces to use
@@ -121,16 +101,7 @@ class LightBaker
         /// The bottom-level acceleration structures used for hardware acceleration of path tracing
         std::vector<AccelerationStructure> bottomLevelAccelerationStructures{};
         AccelerationStructure tlas;
-        uint32_t brushesVertexCount{};
-        LunaBuffer brushesVertexBuffer{};
-        uint32_t brushesIndexCount{};
-        LunaBuffer brushesIndexBuffer{};
-        LunaImage luxelPositionsImage{};
-        LunaImage luxelNormalsImage{};
-        LunaImage luxelAlbedosImage{};
         LunaBuffer lightsBuffer{};
         LunaBuffer emissiveLuxelIndicesBuffer{};
-        Lightmap lightmapOne;
-        Lightmap lightmapTwo;
-        Lightmap lightmapThree;
+        Lightmaps<3> lightmaps;
 };

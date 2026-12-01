@@ -272,10 +272,7 @@ Error MapCompiler::SaveToBuffer(std::vector<uint8_t> &buffer)
     {
         Logger::Info("Baking lightmap...");
         LightBaker baker = LightBaker(vulkanContext,
-                                      defManager,
-                                      mapMeshBuilders,
-                                      actorsToWrite,
-                                      lights,
+                                      Scene(defManager, mapMeshBuilders, actorsToWrite, lights),
                                       lightmapSize,
                                       settings.bounceCount,
                                       settings.sampleCount);

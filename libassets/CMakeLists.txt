@@ -176,6 +176,7 @@ add_library(assets SHARED
         include/libassets/util/Sphere.h
         src/util/BoundingSphere.cpp
         include/libassets/util/BoundingSphere.h
+        include/libassets/util/ArrayBuilder.h
 )
 
 target_precompile_headers(assets PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/pch/pch.h>")

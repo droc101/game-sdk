@@ -20,6 +20,7 @@ class VulkanContext
         friend class AccelerationStructure;
         friend class Lightmap;
         friend class LightBaker;
+        friend class Scene;
 
     public:
         VulkanContext(SearchPathManager pathManager, bool enableNsightCapture);
