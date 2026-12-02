@@ -36,7 +36,8 @@
 
 namespace
 {
-constexpr uint32_t MAX_DISPATCH_DIMENSION = 1u << 8u;
+constexpr uint32_t THREADS_PER_WORKGROUP = 16 * 16;
+constexpr uint32_t MAX_DISPATCH_DIMENSION = 16;
 
 namespace Concepts
 {
@@ -231,10 +232,10 @@ bool LightBaker::Bake(std::vector<uint16_t> &pixelData, std::vector<uint16_t> &i
             return false;
         }
     }
-    const uint64_t luxelCount = lightmapSize.x * lightmapSize.y;
-    const uint32_t width = std::min(luxelCount, uint64_t{MAX_DISPATCH_DIMENSION});
-    const uint32_t height = std::min(std::max(luxelCount / width, uint64_t{1}), uint64_t{MAX_DISPATCH_DIMENSION});
-    const uint32_t iterations = std::max(luxelCount / width / height, uint64_t{1});
+    const uint64_t dispatchCount = lightmapSize.x * lightmapSize.y / THREADS_PER_WORKGROUP;
+    const uint32_t width = std::min(dispatchCount, uint64_t{MAX_DISPATCH_DIMENSION});
+    const uint32_t height = std::min(std::max(dispatchCount / width, uint64_t{1}), uint64_t{MAX_DISPATCH_DIMENSION});
+    const uint32_t iterations = std::max(dispatchCount / width / height, uint64_t{1});
     const uint32_t perLuxelBounceIterations = sampleCount / SAMPLES_PER_THREAD;
     const float totalBounceDispatches = static_cast<float>(iterations * perLuxelBounceIterations * bounceCount);
     const float totalDispatches = static_cast<float>(2 * iterations) + totalBounceDispatches;
@@ -254,7 +255,7 @@ bool LightBaker::Bake(std::vector<uint16_t> &pixelData, std::vector<uint16_t> &i
             Logger::Info("Baking lighting {}%...", nextPercentLog);
             nextPercentLog = (static_cast<uint32_t>(percentDone) / 10 + 1) * 10;
         }
-        if (!SingleBakeIteration(width, height, width * height * iteration, 0, true))
+        if (!SingleBakeIteration(width, height, width * height * iteration * THREADS_PER_WORKGROUP, 0, true))
         {
             return false;
         }
@@ -282,7 +283,7 @@ bool LightBaker::Bake(std::vector<uint16_t> &pixelData, std::vector<uint16_t> &i
                 }
                 if (!SingleBakeIteration(width,
                                          height,
-                                         width * height * iteration,
+                                         width * height * iteration * THREADS_PER_WORKGROUP,
                                          perLuxelIteration * SAMPLES_PER_THREAD,
                                          false))
                 {
@@ -308,7 +309,7 @@ bool LightBaker::Bake(std::vector<uint16_t> &pixelData, std::vector<uint16_t> &i
             Logger::Info("Baking lighting {}%...", nextPercentLog);
             nextPercentLog = (static_cast<uint32_t>(percentDone) / 10 + 1) * 10;
         }
-        if (!SingleBakeIteration(width, height, width * height * iteration, 0, true))
+        if (!SingleBakeIteration(width, height, width * height * iteration * THREADS_PER_WORKGROUP, 0, true))
         {
             return false;
         }
@@ -547,16 +548,10 @@ bool LightBaker::CreateTLAS()
 
 bool LightBaker::CreateDirectLightingPipeline(const VkBool32 writeDirect)
 {
-    const VkShaderModule raygenShaderModule = context.GenerateShaderModule("assets/shaders/lightmap/"
-                                                                           "direct_lighting.rgen",
-                                                                           EShLangRayGen);
-    if (raygenShaderModule == VK_NULL_HANDLE)
-    {
-        return false;
-    }
-    const VkShaderModule missShaderModule = context.GenerateShaderModule("assets/shaders/lightmap/miss.rmiss",
-                                                                         EShLangMiss);
-    if (missShaderModule == VK_NULL_HANDLE)
+    const VkShaderModule shaderModule = context.GenerateShaderModule("assets/shaders/lightmap/"
+                                                                     "direct_lighting.comp",
+                                                                     EShLangCompute);
+    if (shaderModule == VK_NULL_HANDLE)
     {
         return false;
     }
@@ -566,56 +561,29 @@ bool LightBaker::CreateDirectLightingPipeline(const VkBool32 writeDirect)
         vkDestroyPipeline(lunaGetVkDevice(context.device), directLightingPipeline, nullptr);
     }
 
-    const std::array raygenSpecializationData = {
+    const std::array specializationData = {
         lightmapSize.x,
         lightmapSize.y,
         static_cast<uint32_t>(scene.Lights().size()),
         writeDirect,
     };
-    static constexpr SpecializationMapEntries<uint32_t, uint32_t, uint32_t, VkBool32> RAYGEN_MAP_ENTRIES{};
-    const VkSpecializationInfo raygenSpecializationInfo = {
-        .mapEntryCount = RAYGEN_MAP_ENTRIES.size(),
-        .pMapEntries = RAYGEN_MAP_ENTRIES.data(),
-        .dataSize = sizeof(raygenSpecializationData),
-        .pData = raygenSpecializationData.data(),
+    static constexpr SpecializationMapEntries<uint32_t, uint32_t, uint32_t, VkBool32> MAP_ENTRIES{};
+    const VkSpecializationInfo specializationInfo = {
+        .mapEntryCount = MAP_ENTRIES.size(),
+        .pMapEntries = MAP_ENTRIES.data(),
+        .dataSize = sizeof(specializationData),
+        .pData = specializationData.data(),
     };
-    const std::array shaderStages = {
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_RAYGEN_BIT_KHR,
-            .module = raygenShaderModule,
-            .pName = "main",
-            .pSpecializationInfo = &raygenSpecializationInfo,
-        },
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_MISS_BIT_KHR,
-            .module = missShaderModule,
-            .pName = "main",
-        },
-    };
-
-    static constexpr std::array SHADER_GROUPS = {
-        VkRayTracingShaderGroupCreateInfoKHR{
-            .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
-            .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR,
-            .generalShader = 0,
-            .closestHitShader = VK_SHADER_UNUSED_KHR,
-            .anyHitShader = VK_SHADER_UNUSED_KHR,
-            .intersectionShader = VK_SHADER_UNUSED_KHR,
-        },
-        VkRayTracingShaderGroupCreateInfoKHR{
-            .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
-            .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR,
-            .generalShader = 1,
-            .closestHitShader = VK_SHADER_UNUSED_KHR,
-            .anyHitShader = VK_SHADER_UNUSED_KHR,
-            .intersectionShader = VK_SHADER_UNUSED_KHR,
-        },
+    const VkPipelineShaderStageCreateInfo shaderStage = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+        .module = shaderModule,
+        .pName = "main",
+        .pSpecializationInfo = &specializationInfo,
     };
 
     static constexpr VkPushConstantRange PUSH_CONSTANT_RANGE = {
-        .stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
         .size = sizeof(uint32_t) * 2,
     };
     const std::array descriptorSetLayouts = {descriptorSetLayout, context.texturesDescriptorSetLayout};
@@ -634,108 +602,60 @@ bool LightBaker::CreateDirectLightingPipeline(const VkBool32 writeDirect)
         return false;
     }
 
-    const VkRayTracingPipelineCreateInfoKHR pipelineCreateInfo = {
-        .sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR,
-        .stageCount = shaderStages.size(),
-        .pStages = shaderStages.data(),
-        .groupCount = SHADER_GROUPS.size(),
-        .pGroups = SHADER_GROUPS.data(),
-        .maxPipelineRayRecursionDepth = 1,
+    const VkComputePipelineCreateInfo pipelineCreateInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = shaderStage,
         .layout = directLightingPipelineLayout,
     };
-    if (!CheckResult(vkCreateRayTracingPipelinesKHR(lunaGetVkDevice(context.device),
-                                                    VK_NULL_HANDLE,
-                                                    VK_NULL_HANDLE,
-                                                    1,
-                                                    &pipelineCreateInfo,
-                                                    nullptr,
-                                                    &directLightingPipeline)))
+    if (!CheckResult(vkCreateComputePipelines(lunaGetVkDevice(context.device),
+                                              VK_NULL_HANDLE,
+                                              1,
+                                              &pipelineCreateInfo,
+                                              nullptr,
+                                              &directLightingPipeline)))
     {
         return false;
     }
 
-    vkDestroyShaderModule(lunaGetVkDevice(context.device), raygenShaderModule, nullptr);
-    vkDestroyShaderModule(lunaGetVkDevice(context.device), missShaderModule, nullptr);
+    vkDestroyShaderModule(lunaGetVkDevice(context.device), shaderModule, nullptr);
 
-    return CreateShaderBindingTables();
+    return true;
 }
 
 bool LightBaker::CreateGlobalIlluminationPipeline()
 {
-    const VkShaderModule raygenShaderModule = context.GenerateShaderModule("assets/shaders/lightmap/"
-                                                                           "global_illumination.rgen",
-                                                                           EShLangRayGen);
-    if (raygenShaderModule == VK_NULL_HANDLE)
-    {
-        return false;
-    }
-    const VkShaderModule closestHitShaderModule = context.GenerateShaderModule("assets/shaders/lightmap/"
-                                                                               "closesthit.rchit",
-                                                                               EShLangClosestHit);
-    if (closestHitShaderModule == VK_NULL_HANDLE)
+    const VkShaderModule shaderModule = context.GenerateShaderModule("assets/shaders/lightmap/"
+                                                                     "global_illumination.comp",
+                                                                     EShLangCompute);
+    if (shaderModule == VK_NULL_HANDLE)
     {
         return false;
     }
 
 
-    const std::array raygenSpecializationData = {
+    const std::array specializationData = {
         lightmapSize.x,
         lightmapSize.y,
         sampleCount,
         SAMPLES_PER_THREAD,
     };
-    static constexpr SpecializationMapEntries<uint32_t, uint32_t, uint32_t, uint32_t> RAYGEN_MAP_ENTRIES{};
-    const VkSpecializationInfo raygenSpecializationInfo = {
-        .mapEntryCount = RAYGEN_MAP_ENTRIES.size(),
-        .pMapEntries = RAYGEN_MAP_ENTRIES.data(),
-        .dataSize = sizeof(raygenSpecializationData),
-        .pData = raygenSpecializationData.data(),
+    static constexpr SpecializationMapEntries<uint32_t, uint32_t, uint32_t, uint32_t> MAP_ENTRIES{};
+    const VkSpecializationInfo specializationInfo = {
+        .mapEntryCount = MAP_ENTRIES.size(),
+        .pMapEntries = MAP_ENTRIES.data(),
+        .dataSize = sizeof(specializationData),
+        .pData = specializationData.data(),
     };
-    static constexpr SpecializationMapEntries<uint32_t, uint32_t> CLOSEST_HIT_MAP_ENTRIES{};
-    const VkSpecializationInfo closestHitSpecializationInfo = {
-        .mapEntryCount = CLOSEST_HIT_MAP_ENTRIES.size(),
-        .pMapEntries = CLOSEST_HIT_MAP_ENTRIES.data(),
-        .dataSize = sizeof(lightmapSize),
-        .pData = &lightmapSize,
-    };
-    const std::array shaderStages = {
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_RAYGEN_BIT_KHR,
-            .module = raygenShaderModule,
-            .pName = "main",
-            .pSpecializationInfo = &raygenSpecializationInfo,
-        },
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .stage = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
-            .module = closestHitShaderModule,
-            .pName = "main",
-            .pSpecializationInfo = &closestHitSpecializationInfo,
-        },
-    };
-
-    static constexpr std::array SHADER_GROUPS = {
-        VkRayTracingShaderGroupCreateInfoKHR{
-            .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
-            .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR,
-            .generalShader = 0,
-            .closestHitShader = VK_SHADER_UNUSED_KHR,
-            .anyHitShader = VK_SHADER_UNUSED_KHR,
-            .intersectionShader = VK_SHADER_UNUSED_KHR,
-        },
-        VkRayTracingShaderGroupCreateInfoKHR{
-            .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
-            .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
-            .generalShader = VK_SHADER_UNUSED_KHR,
-            .closestHitShader = 1,
-            .anyHitShader = VK_SHADER_UNUSED_KHR,
-            .intersectionShader = VK_SHADER_UNUSED_KHR,
-        },
+    const VkPipelineShaderStageCreateInfo shaderStage = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+        .module = shaderModule,
+        .pName = "main",
+        .pSpecializationInfo = &specializationInfo,
     };
 
     static constexpr VkPushConstantRange PUSH_CONSTANT_RANGE = {
-        .stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
         .size = sizeof(uint32_t) * 2,
     };
     const VkPipelineLayoutCreateInfo layoutCreateInfo = {
@@ -753,28 +673,22 @@ bool LightBaker::CreateGlobalIlluminationPipeline()
         return false;
     }
 
-    const VkRayTracingPipelineCreateInfoKHR pipelineCreateInfo = {
-        .sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR,
-        .stageCount = shaderStages.size(),
-        .pStages = shaderStages.data(),
-        .groupCount = SHADER_GROUPS.size(),
-        .pGroups = SHADER_GROUPS.data(),
-        .maxPipelineRayRecursionDepth = 1,
+    const VkComputePipelineCreateInfo pipelineCreateInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = shaderStage,
         .layout = globalIlluminationPipelineLayout,
     };
-    if (!CheckResult(vkCreateRayTracingPipelinesKHR(lunaGetVkDevice(context.device),
-                                                    VK_NULL_HANDLE,
-                                                    VK_NULL_HANDLE,
-                                                    1,
-                                                    &pipelineCreateInfo,
-                                                    nullptr,
-                                                    &globalIlluminationPipeline)))
+    if (!CheckResult(vkCreateComputePipelines(lunaGetVkDevice(context.device),
+                                              VK_NULL_HANDLE,
+                                              1,
+                                              &pipelineCreateInfo,
+                                              nullptr,
+                                              &globalIlluminationPipeline)))
     {
         return false;
     }
 
-    vkDestroyShaderModule(lunaGetVkDevice(context.device), raygenShaderModule, nullptr);
-    vkDestroyShaderModule(lunaGetVkDevice(context.device), closestHitShaderModule, nullptr);
+    vkDestroyShaderModule(lunaGetVkDevice(context.device), shaderModule, nullptr);
 
     return true;
 }
@@ -785,57 +699,57 @@ bool LightBaker::CreateAndWriteDescriptorSet()
         std::pair{
             // accelerationStructure
             VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // outputLightmap
             VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // previousBounceLightmap
             VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // currentBounceLightmap
             VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // luxelPositions
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // luxelNormals
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // luxelAlbedos
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // lightsData
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // emissiveLuxelIndices
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // vertexData
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
         std::pair{
             // indexData
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+            VK_SHADER_STAGE_COMPUTE_BIT,
         },
     };
 
@@ -1004,125 +918,6 @@ bool LightBaker::CreateAndWriteDescriptorSet()
     return true;
 }
 
-bool LightBaker::CreateShaderBindingTables()
-{
-    const LunaBufferCreationInfo shaderBindingTableCreationInfo = {
-        .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .alignment = context.physicalDeviceRayTracingPipelineProperties.shaderGroupBaseAlignment,
-        .memoryType = LUNA_MEMORY_TYPE_DEVICE_LOCAL,
-        .additionalUsageFlags = VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR |
-                                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-    };
-    if (!CheckResult(lunaCreateBuffer(context.device,
-                                      &shaderBindingTableCreationInfo,
-                                      &directLightingRaygenShaderBindingTable)))
-    {
-        return false;
-    }
-    if (!CheckResult(lunaCreateBuffer(context.device, &shaderBindingTableCreationInfo, &missShaderBindingTable)))
-    {
-        return false;
-    }
-    if (!CheckResult(lunaCreateBuffer(context.device,
-                                      &shaderBindingTableCreationInfo,
-                                      &globalIlluminationRaygenShaderBindingTable)))
-    {
-        return false;
-    }
-    if (!CheckResult(lunaCreateBuffer(context.device, &shaderBindingTableCreationInfo, &closestHitShaderBindingTable)))
-    {
-        return false;
-    }
-    if (!CheckResult(lunaCreateBuffer(context.device, &shaderBindingTableCreationInfo, &nullShaderBindingTable)))
-    {
-        return false;
-    }
-
-    std::vector<char> shaderHandles(2 * context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize);
-    if (!CheckResult(vkGetRayTracingShaderGroupHandlesKHR(lunaGetVkDevice(context.device),
-                                                          directLightingPipeline,
-                                                          0,
-                                                          2,
-                                                          shaderHandles.size(),
-                                                          shaderHandles.data())))
-    {
-        return false;
-    }
-
-    const LunaBufferWriteInfo raygenShaderBindingTableWriteInfo = {
-        .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .data = shaderHandles.data(),
-        .sourceStageMask = VK_PIPELINE_STAGE_2_NONE,
-        .sourceAccessMask = VK_ACCESS_2_NONE,
-        .destinationStageMask = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
-        .destinationAccessMask = VK_ACCESS_2_SHADER_BINDING_TABLE_READ_BIT_KHR,
-    };
-    if (!CheckResult(lunaWriteDataToBuffer(context.device,
-                                           context.commandBuffer,
-                                           directLightingRaygenShaderBindingTable,
-                                           &raygenShaderBindingTableWriteInfo)))
-    {
-        return false;
-    }
-
-    const LunaBufferWriteInfo secondShaderBindingTableWriteInfo = {
-        .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .data = shaderHandles.data() + context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .sourceStageMask = VK_PIPELINE_STAGE_2_NONE,
-        .sourceAccessMask = VK_ACCESS_2_NONE,
-        .destinationStageMask = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
-        .destinationAccessMask = VK_ACCESS_2_SHADER_BINDING_TABLE_READ_BIT_KHR,
-    };
-    if (!CheckResult(lunaWriteDataToBuffer(context.device,
-                                           context.commandBuffer,
-                                           missShaderBindingTable,
-                                           &secondShaderBindingTableWriteInfo)))
-    {
-        return false;
-    }
-
-
-    if (!CheckResult(vkGetRayTracingShaderGroupHandlesKHR(lunaGetVkDevice(context.device),
-                                                          globalIlluminationPipeline,
-                                                          0,
-                                                          2,
-                                                          shaderHandles.size(),
-                                                          shaderHandles.data())))
-    {
-        return false;
-    }
-
-    if (!CheckResult(lunaWriteDataToBuffer(context.device,
-                                           context.commandBuffer,
-                                           globalIlluminationRaygenShaderBindingTable,
-                                           &raygenShaderBindingTableWriteInfo)))
-    {
-        return false;
-    }
-
-    if (!CheckResult(lunaWriteDataToBuffer(context.device,
-                                           context.commandBuffer,
-                                           closestHitShaderBindingTable,
-                                           &secondShaderBindingTableWriteInfo)))
-    {
-        return false;
-    }
-
-    std::vector<uint8_t> data(context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize);
-    const LunaBufferWriteInfo nullShaderBindingTableWriteInfo = {
-        .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .data = data.data(),
-        .sourceStageMask = VK_PIPELINE_STAGE_2_NONE,
-        .sourceAccessMask = VK_ACCESS_2_NONE,
-        .destinationStageMask = VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
-        .destinationAccessMask = VK_ACCESS_2_SHADER_BINDING_TABLE_READ_BIT_KHR,
-    };
-    return CheckResult(lunaWriteDataToBuffer(context.device,
-                                             context.commandBuffer,
-                                             nullShaderBindingTable,
-                                             &nullShaderBindingTableWriteInfo));
-}
-
 bool LightBaker::SingleBakeIteration(const uint32_t width,
                                      const uint32_t height,
                                      const uint32_t baseLuxelIndex,
@@ -1135,10 +930,12 @@ bool LightBaker::SingleBakeIteration(const uint32_t width,
     }
 
     const VkCommandBuffer vkCommandBuffer = lunaGetVkCommandBuffer(context.commandBuffer);
-
+    const VkPipelineLayout pipelineLayout = directLighting ? directLightingPipelineLayout
+                                                           : globalIlluminationPipelineLayout;
+    const VkPipeline pipeline = directLighting ? directLightingPipeline : globalIlluminationPipeline;
     vkCmdBindDescriptorSets(vkCommandBuffer,
-                            VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR,
-                            directLighting ? directLightingPipelineLayout : globalIlluminationPipelineLayout,
+                            VK_PIPELINE_BIND_POINT_COMPUTE,
+                            pipelineLayout,
                             0,
                             1,
                             &descriptorSet,
@@ -1147,8 +944,8 @@ bool LightBaker::SingleBakeIteration(const uint32_t width,
     if (directLighting)
     {
         vkCmdBindDescriptorSets(vkCommandBuffer,
-                                VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR,
-                                directLightingPipelineLayout,
+                                VK_PIPELINE_BIND_POINT_COMPUTE,
+                                pipelineLayout,
                                 1,
                                 1,
                                 &context.texturesDescriptorSet,
@@ -1156,69 +953,21 @@ bool LightBaker::SingleBakeIteration(const uint32_t width,
                                 nullptr);
     }
     vkCmdPushConstants(vkCommandBuffer,
-                       directLighting ? directLightingPipelineLayout : globalIlluminationPipelineLayout,
-                       VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+                       pipelineLayout,
+                       VK_SHADER_STAGE_COMPUTE_BIT,
                        0,
                        sizeof(baseLuxelIndex),
                        &baseLuxelIndex);
     if (!directLighting)
     {
         vkCmdPushConstants(vkCommandBuffer,
-                           globalIlluminationPipelineLayout,
-                           VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+                           pipelineLayout,
+                           VK_SHADER_STAGE_COMPUTE_BIT,
                            sizeof(baseLuxelIndex),
                            sizeof(baseSampleIndex),
                            &baseSampleIndex);
     }
-    const VkStridedDeviceAddressRegionKHR nullShaderBindingTableAddressRegion = {
-        .deviceAddress = lunaGetBufferDeviceAddress(context.device, nullShaderBindingTable),
-        .stride = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-    };
-    if (directLighting)
-    {
-        vkCmdBindPipeline(vkCommandBuffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, directLightingPipeline);
-
-        const VkStridedDeviceAddressRegionKHR raygenShaderBindingTableAddressRegion = {
-            .deviceAddress = lunaGetBufferDeviceAddress(context.device, directLightingRaygenShaderBindingTable),
-            .stride = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-            .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        };
-        const VkStridedDeviceAddressRegionKHR missShaderBindingTableAddressRegion = {
-            .deviceAddress = lunaGetBufferDeviceAddress(context.device, missShaderBindingTable),
-            .stride = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-            .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        };
-        vkCmdTraceRaysKHR(vkCommandBuffer,
-                          &raygenShaderBindingTableAddressRegion,
-                          &missShaderBindingTableAddressRegion,
-                          &nullShaderBindingTableAddressRegion,
-                          &nullShaderBindingTableAddressRegion,
-                          width,
-                          height,
-                          1);
-    } else
-    {
-        vkCmdBindPipeline(vkCommandBuffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, globalIlluminationPipeline);
-
-        const VkStridedDeviceAddressRegionKHR raygenShaderBindingTableAddressRegion = {
-            .deviceAddress = lunaGetBufferDeviceAddress(context.device, globalIlluminationRaygenShaderBindingTable),
-            .stride = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-            .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        };
-        const VkStridedDeviceAddressRegionKHR closestHitShaderBindingTableAddressRegion = {
-            .deviceAddress = lunaGetBufferDeviceAddress(context.device, closestHitShaderBindingTable),
-            .stride = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-            .size = context.physicalDeviceRayTracingPipelineProperties.shaderGroupHandleSize,
-        };
-        vkCmdTraceRaysKHR(vkCommandBuffer,
-                          &raygenShaderBindingTableAddressRegion,
-                          &nullShaderBindingTableAddressRegion,
-                          &closestHitShaderBindingTableAddressRegion,
-                          &nullShaderBindingTableAddressRegion,
-                          width,
-                          height,
-                          1);
-    }
+    vkCmdBindPipeline(vkCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdDispatch(vkCommandBuffer, width, height, 1);
     return CheckResult(lunaEndAndSubmitCommandBuffer(context.device, context.commandBuffer, &context.submitInfo));
 }

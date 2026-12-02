@@ -1,6 +1,7 @@
-#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_ray_query : require
 #extension GL_EXT_debug_printf : require
 #extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_nonuniform_qualifier : require
 
 /// Enable extra checks and debug printf logging
 // #define DEBUG

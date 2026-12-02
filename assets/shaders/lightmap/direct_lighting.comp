@@ -1,0 +1,244 @@
+#version 460
+
+#include "shared.inc.glsl"
+
+// #define TRANSPARENCY
+// #define TRUE_ALPHA_SHADOWS
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(constant_id = 2) const uint LIGHT_COUNT = 0;
+layout(constant_id = 3) const bool STORE_DIRECT = false;
+
+layout(set = 1, binding = 0) uniform sampler2D textureSampler[];
+
+float getLightBrightness(const Light light, const float distance, const float theta) {
+    if (light.type == LIGHT_TYPE_DIRECTIONAL) {
+        return light.brightness;
+    }
+    float multiplierSquared = light.attenuationMultiplier * light.attenuationMultiplier;
+    float brightness = (multiplierSquared * light.brightness) /
+        (multiplierSquared * light.constantAttenuation +
+            light.attenuationMultiplier * light.linearAttenuation * distance +
+            light.quadraticAttenuation * distance * distance);
+    if (light.type == LIGHT_TYPE_SPOT) {
+        if (theta < light.brightAngle) {
+            brightness *= 0.75 + 0.25 * (light.brightAngle - theta) / light.brightAngle;
+        } else {
+            brightness *= 0.75 * (light.fadingAngle - theta) / (light.fadingAngle - light.brightAngle);
+        }
+    }
+    return brightness;
+}
+
+#ifdef TRANSPARENCY
+float actorModelOcclusion(const uint instanceIndex, const uint baseIndex) {
+    ActorModelInstanceData instanceData = instanceDatas[1].instanceDatas[bitfieldExtract(instanceIndex, 0, 22)];
+#ifndef TRUE_ALPHA_SHADOWS
+    float alpha = instanceData.modColor.a * instanceData.materialColor.a;
+    const float cutoff = coordHash();
+    if (alpha < 0.001 || alpha < cutoff) {
+        return 0;
+    }
+#endif
+    if ((instanceData.textureIndex & (1 << 28)) == 0) {
+        const ActorModelVertex v0 = instanceData.vertexBuffer.vertices[instanceData.indexBuffer.indices[baseIndex + 0]];
+        const ActorModelVertex v1 = instanceData.vertexBuffer.vertices[instanceData.indexBuffer.indices[baseIndex + 1]];
+        const ActorModelVertex v2 = instanceData.vertexBuffer.vertices[instanceData.indexBuffer.indices[baseIndex + 2]];
+        const vec2 barycentricCoords = rayQueryGetIntersectionBarycentricsEXT(rayQuery, false);
+        const vec3 interpolationFactor = vec3(1 - barycentricCoords.x - barycentricCoords.y, barycentricCoords.x, barycentricCoords.y);
+        const vec2 uv = interpolationFactor.x * v0.uv + interpolationFactor.y * v1.uv + interpolationFactor.z * v2.uv;
+        const uint index = bitfieldExtract(instanceData.textureIndex, 0, 19);
+        const uint flags = bitfieldExtract(instanceData.textureIndex, 29, 3);
+        const float textureAlpha = textureLod(sampler2D(textures[nonuniformEXT(index)], samplers[(flags & 2) + 2 + (flags >> 2)]), uv, 0).a;
+#ifdef TRUE_ALPHA_SHADOWS
+        return instanceData.modColor.a * instanceData.materialColor.a * textureAlpha;
+    }
+    return instanceData.modColor.a * instanceData.materialColor.a;
+#else
+        alpha *= textureAlpha;
+        if (alpha < 0.001 || alpha < cutoff) {
+            return 0;
+        }
+    }
+    return 1;
+#endif
+}
+#endif
+
+float occlusionPercent(const rayQueryEXT rayQuery) {
+#ifdef TRANSPARENCY
+    const uint instanceIndex = rayQueryGetIntersectionInstanceCustomIndexEXT(rayQuery, false);
+    const uint type = bitfieldExtract(instanceIndex, 22, 2);
+    switch (type) {
+        case 1:
+            return actorModelOcclusion(instanceIndex, 3 * rayQueryGetIntersectionPrimitiveIndexEXT(rayQuery, false));
+        default:
+            return 1;
+    }
+#else
+    return 1;
+#endif
+}
+
+float lightVisibility(const vec3 origin, const vec3 direction, const float tMax) {
+    rayQueryEXT rayQuery;
+#ifdef TRUE_ALPHA_SHADOWS
+    rayQueryInitializeEXT(rayQuery, accelerationStructure, 0, 0xFE, origin + direction * RAY_LENGTH_OFFSET, MIN_RAY_LENGTH, direction, tMax);
+#else
+    rayQueryInitializeEXT(rayQuery, accelerationStructure, gl_RayFlagsTerminateOnFirstHitEXT, 0xFE, origin + direction * RAY_LENGTH_OFFSET, MIN_RAY_LENGTH, direction, tMax);
+#endif
+    float visibility = 1;
+    while (visibility > EPSILON && rayQueryProceedEXT(rayQuery)) {
+        if (rayQueryGetIntersectionTypeEXT(rayQuery, false) != gl_RayQueryCandidateIntersectionTriangleEXT) {
+            continue;
+        }
+        visibility -= occlusionPercent(rayQuery);
+    }
+#ifdef TRUE_ALPHA_SHADOWS
+    return rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT ? max(visibility, 0) : 0;
+#else
+    return rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1 : 0;
+#endif
+}
+
+void getLengthAndUnitVector(const in vec3 vec, out float length, out vec3 unitVec) {
+    const float d = dot(vec, vec);
+    if (d < EPSILON) {
+        length = 0;
+        return;
+    }
+    const float scale = inversesqrt(d);
+    length = d * scale;
+    unitVec = vec * scale;
+}
+
+void main() {
+    const int luxelIndex = int(pushConstants.baseLuxelIndex + gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_WorkGroupSize.x * gl_NumWorkGroups.x);
+    const ivec2 luxelCoord = ivec2(luxelIndex % WIDTH, luxelIndex / WIDTH);
+    const vec4 luxelPosition = imageLoad(luxelPositions, luxelCoord);
+
+    if (luxelPosition.w == 0) {
+        // The target luxel is not mapped to any wall
+        return;
+    }
+
+    const vec4 luxelNormal = imageLoad(luxelNormals, luxelCoord);
+#define emissiveFactor (luxelNormal.w)
+    vec3 accumulatedColor = vec3(0);
+    for (uint i = 0; i < LIGHT_COUNT; i++) {
+        float distance;
+        vec3 rayDirection;
+        float theta;
+
+        const Light light = lightsData.lights[i];
+        if (light.type == LIGHT_TYPE_DIRECTIONAL) {
+            distance = MAX_RAY_LENGTH;
+            rayDirection = light.negativeForwardDirection;
+        } else {
+            const vec3 luxelToLight = light.position - luxelPosition.xyz;
+            distance = length(luxelToLight);
+            rayDirection = normalize(luxelToLight);
+        }
+        distance -= 2 * RAY_LENGTH_OFFSET;
+#ifdef DEBUG
+        if (distance < MIN_RAY_LENGTH) {
+            debugPrintfEXT("[ERROR] Distance %f from luxel to light is less than minimum ray distance %f!", distance, MIN_RAY_LENGTH);
+        }
+#endif
+        if (light.type == LIGHT_TYPE_SPOT) {
+            const float dottedDirection = dot(rayDirection, light.negativeForwardDirection);
+            theta = degrees(acos(dottedDirection));
+            if (dottedDirection < 0 || theta > light.fadingAngle) {
+                continue;
+            }
+        }
+
+        float brightness = getLightBrightness(light, distance, theta);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness *= dot(rayDirection, luxelNormal.xyz);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness *= lightVisibility(luxelPosition.xyz, rayDirection, distance);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+
+        vec3 color = light.color;
+        if (light.cookieTextureIndex != 0 && light.type == LIGHT_TYPE_SPOT) {
+            const float dottedDirection = dot(rayDirection, light.negativeForwardDirection);
+            const vec3 base = rayDirection / dottedDirection - light.negativeForwardDirection;
+            const vec4 cookieColor = texture(textureSampler[nonuniformEXT(light.cookieTextureIndex - 1)], vec2(dot(base, cross(light.negativeForwardDirection, light.cookieAxisV)), dot(base, light.cookieAxisV)) / (2 * tan(radians(light.fadingAngle))) + 0.5);
+            color *= cookieColor.rgb * cookieColor.a;
+        }
+        accumulatedColor += color * brightness;
+    }
+
+    if (STORE_DIRECT) {
+        imageStore(outputLightmap, luxelIndex, vec4(imageLoad(outputLightmap, luxelIndex).rgb + accumulatedColor, 1));
+        return;
+    }
+
+    vec3 areaLightColor = vec3(0);
+    uint hitCount = 0;
+    for (uint i = 0; i < emissiveLuxelIndices.indexCount; i++) {
+        const int sourceLuxelIndex = emissiveLuxelIndices.indices[i];
+        if (luxelIndex == sourceLuxelIndex) {
+            continue;
+        }
+        const ivec2 sourceLuxelCoord = ivec2(sourceLuxelIndex % WIDTH, sourceLuxelIndex / WIDTH);
+        const vec4 sourceLuxelPosition = imageLoad(luxelPositions, sourceLuxelCoord);
+        if (sourceLuxelPosition.w == 0) {
+            continue;
+        }
+        const vec4 sourceLuxelNormal = imageLoad(luxelNormals, sourceLuxelCoord);
+#define sourceLuxelEmissiveFactor (sourceLuxelNormal.w)
+#ifdef DEBUG
+        if (sourceLuxelEmissiveFactor < MIN_BRIGHTNESS) {
+            debugPrintfEXT("[ERROR] Luxel index %d cached as being emissive has been found not to be emissive!", sourceLuxelIndex);
+        }
+#endif
+
+        float distance;
+        vec3 rayDirection;
+        getLengthAndUnitVector(sourceLuxelPosition.xyz - luxelPosition.xyz, distance, rayDirection);
+        distance -= 2 * RAY_LENGTH_OFFSET;
+        if (distance < MIN_RAY_LENGTH) {
+            continue;
+        }
+        float brightness = dot(rayDirection, luxelNormal.xyz);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness *= -(dot(rayDirection, sourceLuxelNormal.xyz) - EPSILON);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness *= sourceLuxelEmissiveFactor;
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness /= (distance * distance / 256.0);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        brightness *= lightVisibility(luxelPosition.xyz, rayDirection, distance);
+        if (brightness < MIN_BRIGHTNESS) {
+            continue;
+        }
+        const vec4 color = imageLoad(luxelAlbedos, sourceLuxelCoord);
+        areaLightColor += brightness * color.rgb * color.a;
+        ++hitCount;
+    }
+    if (hitCount > 0) {
+        accumulatedColor += areaLightColor / hitCount;
+        imageStore(outputLightmap, luxelIndex, vec4(vec3(emissiveFactor) + areaLightColor / hitCount, 1));
+    } else if (emissiveFactor > EPSILON) {
+        imageStore(outputLightmap, luxelIndex, vec4(emissiveFactor, emissiveFactor, emissiveFactor, 1));
+    }
+
+    imageStore(currentBounceLightmap, luxelIndex, vec4(accumulatedColor, 1));
+}

@@ -187,7 +187,7 @@ bool Scene::CreateBLAS(const VulkanContext &context,
                                                                   meshBuilder.GetIndices().size() / 3,
                                                                   TRANSFORM_MATRIX_IDENTITY,
                                                                   indexBufferOffset / sizeof(uint32_t),
-                                                                  0xFF);
+                                                                  0x7F);
         if (!blas.IsValid())
         {
             return false;

@@ -49,8 +49,6 @@ class LightBaker
 
         bool CreateGlobalIlluminationPipeline();
 
-        bool CreateShaderBindingTables();
-
         [[nodiscard]] bool SingleBakeIteration(uint32_t width,
                                                uint32_t height,
                                                uint32_t baseLuxelIndex,
@@ -72,25 +70,18 @@ class LightBaker
         const uint32_t sampleCount;
 
         /// The ray tracing pipeline layout
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkPipelineLayout directLightingPipelineLayout{};
         /// The ray tracing pipeline used for calculating direct lighting
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkPipeline directLightingPipeline{};
         /// The ray tracing pipeline layout
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkPipelineLayout globalIlluminationPipelineLayout{};
         /// The ray tracing pipeline used for calculating global illumination
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkPipeline globalIlluminationPipeline{};
         /// The descriptor set layout
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkDescriptorSetLayout descriptorSetLayout{};
         /// The descriptor pool
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkDescriptorPool descriptorPool{};
         /// The descriptor set
-        /// @note This is not managed by Luna because of lack of Luna support for ray tracing extensions
         VkDescriptorSet descriptorSet{};
         LunaBuffer directLightingRaygenShaderBindingTable{};
         LunaBuffer missShaderBindingTable{};

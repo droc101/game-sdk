@@ -56,18 +56,18 @@ VulkanContext::VulkanContext(SearchPathManager pathManager, const bool enableNsi
     static constexpr VkPhysicalDeviceFeatures REQUIRED_1_0_FEATURES = {
         .shaderFloat64 = VK_TRUE,
     };
-    static VkPhysicalDeviceRayTracingPipelineFeaturesKHR requiredRayTracingPipelineFeatures = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR,
-        .rayTracingPipeline = VK_TRUE,
-    };
-    static VkPhysicalDeviceAccelerationStructureFeaturesKHR requiredAccelerationStructureFeatures = {
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR requiredAccelerationStructureFeatures = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
-        .pNext = &requiredRayTracingPipelineFeatures,
         .accelerationStructure = VK_TRUE,
+    };
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
+        .pNext = &requiredAccelerationStructureFeatures,
+        .rayQuery = VK_TRUE,
     };
     static VkPhysicalDeviceVulkan12Features required12Features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        .pNext = &requiredAccelerationStructureFeatures,
+        .pNext = &rayQueryFeatures,
         .uniformAndStorageBuffer8BitAccess = VK_TRUE,
         .shaderInt8 = VK_TRUE,
         .shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
@@ -82,8 +82,8 @@ VulkanContext::VulkanContext(SearchPathManager pathManager, const bool enableNsi
         .features = REQUIRED_1_0_FEATURES,
     };
     static constexpr std::array REQUIRED_EXTENSIONS = {
+		VK_KHR_RAY_QUERY_EXTENSION_NAME,
         VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-        VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
         VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
 #ifdef INVALID_PRESENT_FOR_CAPTURING
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -175,7 +175,7 @@ VulkanContext::VulkanContext(SearchPathManager pathManager, const bool enableNsi
     static constexpr VkDescriptorSetLayoutBinding DESCRIPTOR_BINDING = {
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         .descriptorCount = MAX_TEXTURES,
-        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
     };
     static constexpr VkDescriptorSetLayoutCreateInfo LAYOUT_CREATE_INFO = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
