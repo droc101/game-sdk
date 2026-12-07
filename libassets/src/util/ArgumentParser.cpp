@@ -77,3 +77,16 @@ std::vector<std::string> ArgumentParser::GetFileArguments(const std::vector<std:
     }
     return files;
 }
+std::vector<std::string> ArgumentParser::GetFlagValues(const std::string flag) const
+{
+    const std::string prefix = flag + "=";
+    std::vector<std::string> values{};
+    for (const std::string &arg: arguments)
+    {
+        if (arg.starts_with(prefix))
+        {
+            values.push_back(arg.substr(prefix.size()));
+        }
+    }
+    return values;
+}

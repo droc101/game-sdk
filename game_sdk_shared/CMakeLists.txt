@@ -42,6 +42,8 @@ target_sources(game_sdk_shared PRIVATE
         src/Flycam.cpp
         include/game_sdk/Flycam.h
         include/game_sdk/DialogFilters.h
+        src/windows/CompileProgressWindow.cpp
+        include/game_sdk/windows/CompileProgressWindow.h
 )
 target_precompile_headers(game_sdk_shared PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/libassets/pch/pch.h>" "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/pch/pch.h>")
 target_link_libraries(game_sdk_shared PRIVATE glew_s imgui)

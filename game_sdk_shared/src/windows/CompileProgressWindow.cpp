@@ -1,27 +1,22 @@
 //
-// Created by droc101 on 8/21/26.
+// Created by droc101 on 12/7/26.
 //
 
-#include "CompileProgressWindow.h"
+#include <SDL3/SDL_clipboard.h>
 #include <array>
 #include <cstddef>
 #include <format>
 #include <game_sdk/DesktopInterface.h>
 #include <game_sdk/DialogFilters.h>
-#include <game_sdk/Options.h>
 #include <game_sdk/Window.h>
+#include <game_sdk/windows/CompileProgressWindow.h>
 #include <imgui.h>
-#include <libassets/util/Error.h>
 #include <libassets/util/FileIo.h>
 #include <libassets/util/Logger.h>
-#include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_error.h>
-#include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_process.h>
 #include <SDL3/SDL_properties.h>
-#include <vector>
-#include "MapEditor.h"
 
 CompileProgressWindow::CompileProgressWindow(const CompileOptions &opts)
 {
@@ -36,61 +31,15 @@ const Window::WindowProperties &CompileProgressWindow::GetProperties() const
 bool CompileProgressWindow::Init()
 {
     log = "";
-    const Error errorCode = MapEditor::map.Export(MapEditor::mapFile);
-    if (errorCode.Failed())
-    {
-        log += std::format("Failed to save the level!{}\n", errorCode);
-        return false;
-    }
-    std::string compilerPath = SDL_GetBasePath();
-    compilerPath += "mapcomp";
-#ifdef WIN32
-    compilerPath += ".exe";
-#endif
 
-    std::vector<std::string> arguments = {
-        "--map-source=" + MapEditor::mapFile,
-        "--assets-dir=" + Options::Get().GetAssetsPath(),
-        "--executable-dir=" + Options::Get().GetExecutablePath(),
-        "--no-ansi",
-    };
-
-    switch (opts.compileMode)
-    {
-        case CompileMode::SKIP_LIGHTING:
-            arguments.emplace_back("--skip-lighting");
-            arguments.emplace_back("--fast-compression");
-            break;
-        case CompileMode::FAST:
-            arguments.emplace_back("--low-resolution");
-            arguments.emplace_back("--fast-compression");
-            arguments.emplace_back("--bounces=2");
-            arguments.emplace_back("--samples=2048");
-            break;
-        case CompileMode::NORMAL:
-            arguments.emplace_back("--bounces=4");
-            arguments.emplace_back("--samples=8192");
-            break;
-        case CompileMode::FULL:
-            arguments.emplace_back("--bounces=8");
-            arguments.emplace_back("--samples=16384");
-            break;
-    }
-
-    if (opts.verbose)
-    {
-        arguments.emplace_back("--verbose");
-    }
-
-    compilerProcess = DesktopInterface::Get().StartSDLProcess(compilerPath, arguments, true);
+    compilerProcess = DesktopInterface::Get().StartSDLProcess(opts.compileProcess, opts.compileArguments, true);
 
     if (compilerProcess == nullptr)
     {
+        Logger::Error("Failed to launch compiler: {}\n", SDL_GetError());
         log += std::format("Failed to launch compiler: {}\n", SDL_GetError());
         return false;
     }
-
-    log = "Compiling map file \"" + MapEditor::mapFile + "\"...\n";
 
     const SDL_PropertiesID processProps = SDL_GetProcessProperties(compilerProcess);
     if (processProps != 0)
@@ -175,20 +124,13 @@ void CompileProgressWindow::ProcessCompilerOutput()
             SDL_DestroyProcess(compilerProcess);
             compilerProcess = nullptr;
 
-            if (exitCode == 0 && opts.playMap)
+            if (exitCode == 0 && !opts.postCompileProcess.empty())
             {
-                const std::string mapName = std::filesystem::path(MapEditor::mapFile).stem().string();
-                const std::vector<std::string> arguments = {
-                    "--map=" + mapName,
-                    "--game=" + Options::Get().GetAssetsPath(),
-                    "--nosteam",
-                    "--show-console",
-                };
-                if (!DesktopInterface::Get().ExecuteProcessNonBlocking(Options::Get().gameExecutablePath,
-                                                                       arguments,
+                if (!DesktopInterface::Get().ExecuteProcessNonBlocking(opts.postCompileProcess,
+                                                                       opts.postCompileArguments,
                                                                        false))
                 {
-                    log += "Failed to execute game binary";
+                    log += "Failed to execute post compile process";
                 }
             }
         }

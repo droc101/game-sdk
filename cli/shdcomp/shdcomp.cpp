@@ -24,9 +24,6 @@ static std::vector<std::pair<std::string, ShaderAsset::ShaderType>> files{};
 static std::string outputFolder{};
 static bool replicateFolderStructure = false;
 static std::string sourcesBaseFolder{};
-static bool enableOptimization = false;
-static bool debugInfo = false;
-static bool dumpBinaries = false;
 
 static std::atomic_bool successful = true;
 
@@ -179,8 +176,11 @@ static void AddSourcesFolder(const std::string &folder)
 
 int main(const int argc, const char **argv)
 {
-    Logger::Info("GAME SDK Shader Compiler");
     const ArgumentParser args = ArgumentParser(argc, argv);
+    Logger::ansi = !args.HasFlag("--no-ansi");
+    Logger::verbose = args.HasFlag("--verbose");
+
+    Logger::Info("GAME SDK Shader Compiler");
 
     if (args.HasFlag("--help") || args.HasFlag("-h"))
     {
@@ -193,12 +193,10 @@ int main(const int argc, const char **argv)
                "files to compile.\n");
         printf("--base-directory=/path/to/glsl/sources/folder.................Replicates the folder structure starting "
                "at this path.\n");
-        printf("-O, --optimize................................................Enable optimization.\n");
-        printf("-g, --debug-info..............................................Enable debug info.\n");
         printf("-r, --replicate-source-directory..............................Replicates the folder structure of the "
                "path specified in --source-directory.\n");
-        printf("-d, --dump-spirv..............................................Dump raw SPIR-V binaries alongside the "
-               "compiled shaders.\n");
+        printf("--no-ansi.....................................................Disable ANSI output\n");
+        printf("--verbose.....................................................Enable verbose output\n");
         return 0;
     }
 
@@ -216,7 +214,7 @@ int main(const int argc, const char **argv)
 
     if (args.HasFlagWithValue("--source-file"))
     {
-        AddSourceFiles({args.GetFlagValue("--source-file")});
+        AddSourceFiles(args.GetFlagValues("--source-file"));
     } else if (args.HasFlagWithValue("--source-directory"))
     {
         const std::string &dir = args.GetFlagValue("--source-directory");
@@ -227,10 +225,6 @@ int main(const int argc, const char **argv)
         }
         AddSourcesFolder(dir);
     }
-
-    enableOptimization = args.HasFlag("-O") || args.HasFlag("--optimize");
-    debugInfo = args.HasFlag("-g") || args.HasFlag("--debug-info");
-    dumpBinaries = args.HasFlag("-d") || args.HasFlag("--dump-spirv");
 
     if (!hasOutputDirectory)
     {

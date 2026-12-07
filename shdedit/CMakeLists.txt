@@ -8,3 +8,4 @@ add_executable(shdedit shdedit.cpp
         ShdeditWindow.h)
 
 configure_sdk_gui_program(shdedit)
+add_dependencies(shdedit shdcomp)

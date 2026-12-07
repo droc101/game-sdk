@@ -11,15 +11,13 @@
 #include <game_sdk/SharedMgr.h>
 #include <game_sdk/Window.h>
 #include <game_sdk/WindowManager.h>
+#include <game_sdk/windows/CompileProgressWindow.h>
 #include <imgui.h>
 #include <iterator>
-#include <libassets/asset/ShaderAsset.h>
 #include <libassets/util/Error.h>
 #include <libassets/util/SearchPathManager.h>
-#include <map>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
-#include <utility>
 #include <vector>
 
 bool ShdeditWindow::Init()
@@ -63,25 +61,7 @@ void ShdeditWindow::SelectCallback(const std::vector<std::string> &paths)
     {
         if (std::ranges::find(files, file) == files.end())
         {
-            ShaderAsset::ShaderType kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
-            if (file.ends_with(".frag") || file.ends_with("_f.glsl"))
-            {
-                kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
-            } else if (file.ends_with(".vert") || file.ends_with("_v.glsl"))
-            {
-                kind = ShaderAsset::ShaderType::SHADER_TYPE_VERTEX;
-            } else if (file.ends_with(".comp") || file.ends_with("_c.glsl"))
-            {
-                kind = ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE;
-            } else if (file.ends_with(".inc.glsl"))
-            {
-                kind = ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER;
-            } else
-            {
-                continue;
-            }
             files.emplace_back(file);
-            types.emplace_back(kind);
         }
     }
 }
@@ -135,63 +115,31 @@ Error ShdeditWindow::Execute()
         return Errors::INVALID_DIRECTORY;
     }
 
-    for (size_t i = 0; i < files.size(); i++)
+    CompileProgressWindow::CompileOptions opts{};
+    opts.compileProcess = SDL_GetBasePath();
+    opts.compileProcess += "shdcomp";
+#ifdef WIN32
+    opts.compileProcess += ".exe";
+#endif
+
+    opts.compileArguments = {
+        "--no-ansi",
+        "--output-directory=" + outputFolder,
+    };
+
+    if (replicateFolderStructure)
     {
-        const std::string &file = files.at(i);
-        const ShaderAsset::ShaderType kind = types.at(i);
-        ShaderAsset shader;
-        Error e = shader.Import(file);
-        if (e.Failed())
-        {
-            return e;
-        }
-        shader.type = kind;
-        std::string suffix;
-        switch (shader.type)
-        {
-            case ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT:
-                suffix = "_f";
-                break;
-            case ShaderAsset::ShaderType::SHADER_TYPE_VERTEX:
-                suffix = "_v";
-                break;
-            case ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE:
-                suffix = "_c";
-                break;
-            case ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER:
-                suffix = "";
-                break;
-        }
-
-        const std::string filename = std::filesystem::path(file).stem().string();
-        std::string outputPath = std::format("{}/{}{}.{}",
-                                             outputFolder,
-                                             filename,
-                                             suffix,
-                                             ShaderAsset::SHADER_ASSET_EXTENSION);
-        if (replicateFolderStructure)
-        {
-            if (!sourcesBaseFolder.empty() && file.starts_with(sourcesBaseFolder))
-            {
-                const std::string relativePath = std::filesystem::path(file.substr(sourcesBaseFolder.length()))
-                                                         .parent_path()
-                                                         .string();
-                const std::filesystem::path finalOutputDirectory{outputFolder + "/" + relativePath};
-                std::filesystem::create_directories(finalOutputDirectory);
-                outputPath = std::format("{}/{}{}.{}",
-                                         finalOutputDirectory.string(),
-                                         filename,
-                                         suffix,
-                                         ShaderAsset::SHADER_ASSET_EXTENSION);
-            }
-        }
-
-        const Error writeError = shader.SaveToAssetEx(outputPath);
-        if (writeError.Failed())
-        {
-            return writeError;
-        }
+        opts.compileArguments.push_back("--base-directory=" + sourcesBaseFolder);
     }
+
+    for (const std::string & file : files)
+    {
+        opts.compileArguments.push_back("--source-file=" + file);
+    }
+
+    opts.postCompileProcess = "";
+
+    WindowManager::Get().AddModalWindow<CompileProgressWindow>(opts);
 
     return Errors::OK;
 }
@@ -252,10 +200,9 @@ void ShdeditWindow::Render()
     if (ImGui::BeginChild("##picker", ImVec2(-1, -40), ImGuiChildFlags_Borders, 0))
     {
         const ImVec2 availSize = ImGui::GetContentRegionAvail();
-        if (ImGui::BeginTable("fileTable", 3, ImGuiTableFlags_ScrollY, availSize))
+        if (ImGui::BeginTable("fileTable", 2, ImGuiTableFlags_ScrollY, availSize))
         {
             ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn("",
                                     ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthFixed,
                                     40 + ImGui::GetStyle().WindowPadding.x);
@@ -290,30 +237,10 @@ void ShdeditWindow::Render()
                     ImGui::SetTooltip("%s", files.at(i).c_str());
                 }
                 ImGui::TableNextColumn();
-                const std::map<ShaderAsset::ShaderType, std::string> typeNames = {
-                    {ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT, "Fragment"},
-                    {ShaderAsset::ShaderType::SHADER_TYPE_VERTEX, "Vertex"},
-                    {ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE, "Compute"},
-                    {ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER, "Header"},
-                };
 
-                ImGui::PushItemWidth(150);
-                if (ImGui::BeginCombo(std::format("##type{}", i).c_str(), typeNames.at(types.at(i)).c_str()))
-                {
-                    for (const std::pair<const ShaderAsset::ShaderType, std::string> &typePair: typeNames)
-                    {
-                        if (ImGui::Selectable(typePair.second.c_str(), types.at(i) == typePair.first))
-                        {
-                            types.at(i) = typePair.first;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-                ImGui::TableNextColumn();
                 if (ImGui::Button(std::format("Del##src{}", i).c_str(), ImVec2(40, 0)))
                 {
                     files.erase(files.begin() + static_cast<ptrdiff_t>(i));
-                    types.erase(types.begin() + static_cast<ptrdiff_t>(i));
                 }
             }
             ImGui::EndTable();
@@ -335,10 +262,7 @@ void ShdeditWindow::Render()
         } else
         {
             const Error e = Execute();
-            if (e.Ok())
-            {
-                InfoMessage("Successfully saved shaders", "");
-            } else
+            if (!e.Ok())
             {
                 ErrorMessage(std::format("Failed to save shaders: {}", e));
             }

@@ -1,33 +1,27 @@
 //
-// Created by droc101 on 8/21/26.
+// Created by droc101 on 12/7/26.
 //
 
-#pragma once
+#ifndef GAME_SDK_COMPILEPROGRESSWINDOW_H
+#define GAME_SDK_COMPILEPROGRESSWINDOW_H
 
-#include <cstdint>
 #include <game_sdk/Window.h>
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_process.h>
 #include <SDL3/SDL_video.h>
 #include <string>
+#include <vector>
 
 class CompileProgressWindow final: public Window
 {
     public:
-        enum class CompileMode : uint8_t
-        {
-            SKIP_LIGHTING,
-            FAST,
-            NORMAL,
-            FULL,
-        };
-
         struct CompileOptions
         {
-                CompileMode compileMode = CompileMode::NORMAL;
-                bool verbose = false;
-                bool playMap = true;
-                std::string gameDir{};
+                std::string compileProcess;
+                std::vector<std::string> compileArguments;
+
+                std::string postCompileProcess;
+                std::vector<std::string> postCompileArguments;
         };
 
         explicit CompileProgressWindow(const CompileOptions &opts);
@@ -59,3 +53,6 @@ class CompileProgressWindow final: public Window
         void ProcessIOStream(SDL_IOStream **stream);
         void FinishIOSteam(SDL_IOStream **stream);
 };
+
+
+#endif //GAME_SDK_COMPILEPROGRESSWINDOW_H

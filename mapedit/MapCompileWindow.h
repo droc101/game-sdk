@@ -5,8 +5,9 @@
 #ifndef GAME_SDK_MAPCOMPILEWINDOW_H
 #define GAME_SDK_MAPCOMPILEWINDOW_H
 
+#include <cstdint>
 #include <game_sdk/Window.h>
-#include "CompileProgressWindow.h"
+#include <string>
 
 class MapCompileWindow final: public Window
 {
@@ -15,6 +16,14 @@ class MapCompileWindow final: public Window
         [[nodiscard]] const WindowProperties &GetProperties() const override;
 
     private:
+        enum class CompileMode : uint8_t
+        {
+            SKIP_LIGHTING,
+            FAST,
+            NORMAL,
+            FULL,
+        };
+
         WindowProperties properties = {
             .title = "Compile Map",
             .defaultSize = glm::ivec2(250, 290),
@@ -23,7 +32,10 @@ class MapCompileWindow final: public Window
             .defaultImguiWindow = true,
         };
 
-        CompileProgressWindow::CompileOptions opts;
+        CompileMode compileMode = CompileMode::NORMAL;
+        bool verbose = false;
+        bool playMap = true;
+        std::string gameDir{};
 
         void StartCompile();
 };

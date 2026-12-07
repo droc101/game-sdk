@@ -31,8 +31,6 @@ add_executable(mapedit mapedit.cpp
         ViewportRenderer.h
         MapeditWindow.cpp
         MapeditWindow.h
-        CompileProgressWindow.cpp
-        CompileProgressWindow.h
         tools/CutTool.cpp
         tools/CutTool.h
         tools/VertexTool.cpp
