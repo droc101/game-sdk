@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -45,22 +44,22 @@ static void CompileFile(const std::string &file, const ShaderAsset::ShaderType t
     std::string suffix;
     switch (shader.type)
     {
-        case ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT:
-            suffix = "f";
+        case ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT:
+            suffix = "_f";
             break;
-        case ShaderAsset::ShaderType::SHADER_KIND_VERTEX:
-            suffix = "v";
+        case ShaderAsset::ShaderType::SHADER_TYPE_VERTEX:
+            suffix = "_v";
             break;
-        case ShaderAsset::ShaderType::SHADER_KIND_COMPUTE:
-            suffix = "c";
+        case ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE:
+            suffix = "_c";
             break;
-        case ShaderAsset::ShaderType::SHADER_KIND_GEOMETRY:
-            suffix = "g";
+        case ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER:
+            suffix = "";
             break;
     }
 
     const std::string filename = std::filesystem::path(file).stem().string();
-    std::string outputPath = std::format("{}/{}_{}.{}",
+    std::string outputPath = std::format("{}/{}{}.{}",
                                          outputFolder,
                                          filename,
                                          suffix,
@@ -74,7 +73,7 @@ static void CompileFile(const std::string &file, const ShaderAsset::ShaderType t
                                                      .string();
             const std::filesystem::path finalOutputDirectory{outputFolder + "/" + relativePath};
             std::filesystem::create_directories(finalOutputDirectory);
-            outputPath = std::format("{}/{}_{}.{}",
+            outputPath = std::format("{}/{}{}.{}",
                                      finalOutputDirectory.string(),
                                      filename,
                                      suffix,
@@ -84,12 +83,7 @@ static void CompileFile(const std::string &file, const ShaderAsset::ShaderType t
 
     Logger::Info("Compiling \"{}\"...", file);
     std::string errorLog{};
-    const Error saveError = shader.SaveToAssetEx(outputPath,
-                                                  enableOptimization,
-                                                  debugInfo,
-                                                  &errorLog,
-                                                  file,
-                                                  dumpBinaries);
+    const Error saveError = shader.SaveToAssetEx(outputPath);
     if (!errorLog.empty())
     {
         Logger::Info("Log: {}", errorLog);
@@ -133,27 +127,21 @@ static void AddSourceFiles(const std::vector<std::string> &paths)
             continue;
         }
 
-        if (file.ends_with(".inc.glsl"))
-        {
-            Logger::Warning("Skipping include file \"{}\"...", file);
-            continue;
-        }
-
-        ShaderAsset::ShaderType kind = ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT;
+        ShaderAsset::ShaderType kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
         if (file.ends_with(".frag") || file.ends_with("_f.glsl"))
         {
-            kind = ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT;
+            kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
         } else if (file.ends_with(".vert") || file.ends_with("_v.glsl"))
         {
-            kind = ShaderAsset::ShaderType::SHADER_KIND_VERTEX;
+            kind = ShaderAsset::ShaderType::SHADER_TYPE_VERTEX;
         } else if (file.ends_with(".comp") || file.ends_with("_c.glsl"))
         {
-            kind = ShaderAsset::ShaderType::SHADER_KIND_COMPUTE;
-        } else if (file.ends_with(".geom") || file.ends_with("_g.glsl"))
+            kind = ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE;
+        } else if (file.ends_with(".inc.glsl"))
         {
-            kind = ShaderAsset::ShaderType::SHADER_KIND_GEOMETRY;
+            kind = ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER;
         }
-        files.emplace_back(std::make_pair(file, kind));
+        files.emplace_back(file, kind);
     }
 }
 
@@ -162,14 +150,14 @@ static void AddSourcesFolder(const std::string &folder)
     const std::vector<std::string> vertexSources = SearchPathManager::ScanFolder(folder, ".vert", true);
     const std::vector<std::string> fragmentSources = SearchPathManager::ScanFolder(folder, ".frag", true);
     const std::vector<std::string> computeSources = SearchPathManager::ScanFolder(folder, ".comp", true);
-    const std::vector<std::string> geometrySources = SearchPathManager::ScanFolder(folder, ".geom", true);
+    const std::vector<std::string> headerSources = SearchPathManager::ScanFolder(folder, ".inc.glsl", true);
 
     std::vector<std::string> sourcePaths{};
-    sourcePaths.reserve(vertexSources.size() + fragmentSources.size() + computeSources.size() + geometrySources.size());
+    sourcePaths.reserve(vertexSources.size() + fragmentSources.size() + computeSources.size() + headerSources.size());
     std::ranges::copy(vertexSources, std::back_inserter(sourcePaths));
     std::ranges::copy(fragmentSources, std::back_inserter(sourcePaths));
     std::ranges::copy(computeSources, std::back_inserter(sourcePaths));
-    std::ranges::copy(geometrySources, std::back_inserter(sourcePaths));
+    std::ranges::copy(headerSources, std::back_inserter(sourcePaths));
 
     for (std::string &path: sourcePaths)
     {

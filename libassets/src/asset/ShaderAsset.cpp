@@ -33,53 +33,20 @@ uint8_t ShaderAsset::GetAssetTypeVersion() const
 
 void ShaderAsset::Reset()
 {
-    type = ShaderType::SHADER_KIND_FRAGMENT;
+    type = ShaderType::SHADER_TYPE_FRAGMENT;
     glsl = "";
 }
 
 Error ShaderAsset::SaveToBuffer(DataWriter &writer) const
 {
-    return SaveToBufferEx(writer, false, false);
+    SaveToBufferEx(writer);
+    return Errors::OK;
 }
 
-Error ShaderAsset::SaveToBufferEx(DataWriter &writer,
-                                  const bool enableOptimization,
-                                  const bool debugInfo,
-                                  std::string *errorLog,
-                                  const std::string &shaderFilename) const
+void ShaderAsset::SaveToBufferEx(DataWriter &writer) const
 {
     writer.Write<uint8_t>(static_cast<uint8_t>(type));
-    std::vector<uint32_t> spirv;
-    EShLanguage shaderType{};
-    switch (type)
-    {
-        case ShaderType::SHADER_KIND_FRAGMENT:
-            shaderType = EShLangFragment;
-            break;
-        case ShaderType::SHADER_KIND_VERTEX:
-            shaderType = EShLangVertex;
-            break;
-        case ShaderType::SHADER_KIND_COMPUTE:
-            shaderType = EShLangCompute;
-            break;
-        case ShaderType::SHADER_KIND_GEOMETRY:
-            shaderType = EShLangGeometry;
-            break;
-    }
-    ShaderCompiler compiler = ShaderCompiler(glsl, shaderType, shaderFilename, enableOptimization, debugInfo);
-    const Error error = compiler.Compile(spirv);
-    if (error.Failed())
-    {
-        if (errorLog != nullptr)
-        {
-            *errorLog = compiler.GetErrorMessage();
-        }
-        return error;
-    }
-
-    writer.Write<size_t>(spirv.size());
-    writer.WriteBuffer<uint32_t>(spirv);
-    return Errors::OK;
+    writer.WriteString(glsl);
 }
 
 Error ShaderAsset::Import(const std::string &filePath)
@@ -88,34 +55,12 @@ Error ShaderAsset::Import(const std::string &filePath)
     return FileIo::ReadFileToString(filePath, glsl);
 }
 
-Error ShaderAsset::SaveToAssetEx(const std::string &filePath,
-                                 const bool enableOptimization,
-                                 const bool debugInfo,
-                                 std::string *errorLog,
-                                 const std::string &shaderFilename,
-                                 const bool dumpSpvBinary) const
+Error ShaderAsset::SaveToAssetEx(const std::string &filePath) const
 {
     DataWriter writer{};
-    const Error writeError = SaveToBufferEx(writer, enableOptimization, debugInfo, errorLog, shaderFilename);
-    if (writeError.Failed())
-    {
-        return writeError;
-    }
+    SaveToBufferEx(writer);
     std::vector<uint8_t> data{};
-    data.reserve(writer.GetBufferSize());
     writer.CopyToVector(data);
-
-    if (dumpSpvBinary)
-    {
-        std::vector<uint8_t> spv{};
-        spv.reserve(data.size() - sizeof(size_t) - sizeof(uint8_t));
-        std::copy(data.begin() + sizeof(size_t) + sizeof(uint8_t), data.end(), std::back_inserter(spv));
-        const Error e = FileIo::WriteBufferToFile(filePath + ".spv", spv);
-        if (e.Failed())
-        {
-            return e;
-        }
-    }
 
     return AssetContainer::SaveToFile(filePath,
                                       data,

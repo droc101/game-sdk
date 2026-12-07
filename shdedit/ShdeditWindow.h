@@ -33,13 +33,10 @@ class ShdeditWindow final: public Window
         std::string outputFolder{};
         bool replicateFolderStructure = false;
         std::string sourcesBaseFolder{};
-        bool enableOptimization = false;
-        bool debugInfo = false;
-        bool dumpBinaries = false;
 
         void SelectCallback(const std::vector<std::string> &paths);
         void OutPathCallback(const std::string &path);
         void BasePathCallback(const std::string &path);
         void AddFolderCallback(const std::string &folder);
-        Error Execute(std::string &errorLog);
+        Error Execute();
 };

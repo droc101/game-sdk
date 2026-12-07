@@ -4,7 +4,6 @@
 
 #include "ShdeditWindow.h"
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <format>
@@ -19,8 +18,6 @@
 #include <libassets/util/SearchPathManager.h>
 #include <map>
 #include <misc/cpp/imgui_stdlib.h>
-#include <SDL3/SDL_messagebox.h>
-#include <SDL3/SDL_video.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,9 +49,6 @@ bool ShdeditWindow::Init()
         AddFolderCallback(dir);
     }
 
-    enableOptimization = WindowManager::Get().GetArgumentParser().HasFlag("-O");
-    debugInfo = WindowManager::Get().GetArgumentParser().HasFlag("-g");
-
     return true;
 }
 
@@ -69,56 +63,24 @@ void ShdeditWindow::SelectCallback(const std::vector<std::string> &paths)
     {
         if (std::ranges::find(files, file) == files.end())
         {
-            if (file.ends_with(".inc.glsl"))
-            {
-                SDL_Window *w = GetWindow();
-                constexpr std::array<SDL_MessageBoxButtonData, 2> BUTTONS = {
-                    SDL_MessageBoxButtonData{
-                        .flags = SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,
-                        .buttonID = 0,
-                        .text = "Yes",
-                    },
-                    SDL_MessageBoxButtonData{
-                        .flags = SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
-                        .buttonID = 1,
-                        .text = "No",
-                    },
-                };
-                const std::string message = std::format("The file \"{}\" appears to be an include file which cannot be "
-                                                        "compiled standalone. Are you sure you want to add it?",
-                                                        file);
-                const SDL_MessageBoxData mbox = {
-                    .flags = SDL_MESSAGEBOX_WARNING,
-                    .window = w,
-                    .title = nullptr,
-                    .message = message.c_str(),
-                    .numbuttons = 2,
-                    .buttons = BUTTONS.data(),
-                    .colorScheme = nullptr,
-                };
-                int chosenButton = 0;
-                (void)SDL_ShowMessageBox(&mbox, &chosenButton);
-                if (chosenButton == 1)
-                {
-                    continue;
-                }
-            }
-
-            files.emplace_back(file);
-            ShaderAsset::ShaderType kind = ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT;
+            ShaderAsset::ShaderType kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
             if (file.ends_with(".frag") || file.ends_with("_f.glsl"))
             {
-                kind = ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT;
+                kind = ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT;
             } else if (file.ends_with(".vert") || file.ends_with("_v.glsl"))
             {
-                kind = ShaderAsset::ShaderType::SHADER_KIND_VERTEX;
+                kind = ShaderAsset::ShaderType::SHADER_TYPE_VERTEX;
             } else if (file.ends_with(".comp") || file.ends_with("_c.glsl"))
             {
-                kind = ShaderAsset::ShaderType::SHADER_KIND_COMPUTE;
-            } else if (file.ends_with(".geom") || file.ends_with("_g.glsl"))
+                kind = ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE;
+            } else if (file.ends_with(".inc.glsl"))
             {
-                kind = ShaderAsset::ShaderType::SHADER_KIND_GEOMETRY;
+                kind = ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER;
+            } else
+            {
+                continue;
             }
+            files.emplace_back(file);
             types.emplace_back(kind);
         }
     }
@@ -139,14 +101,14 @@ void ShdeditWindow::AddFolderCallback(const std::string &folder)
     const std::vector<std::string> vertexSources = SearchPathManager::ScanFolder(folder, ".vert", true);
     const std::vector<std::string> fragmentSources = SearchPathManager::ScanFolder(folder, ".frag", true);
     const std::vector<std::string> computeSources = SearchPathManager::ScanFolder(folder, ".comp", true);
-    const std::vector<std::string> geometrySources = SearchPathManager::ScanFolder(folder, ".geom", true);
+    const std::vector<std::string> headerSources = SearchPathManager::ScanFolder(folder, ".inc.glsl", true);
 
     std::vector<std::string> sourcePaths{};
-    sourcePaths.reserve(vertexSources.size() + fragmentSources.size() + computeSources.size() + geometrySources.size());
+    sourcePaths.reserve(vertexSources.size() + fragmentSources.size() + computeSources.size() + headerSources.size());
     std::ranges::copy(vertexSources, std::back_inserter(sourcePaths));
     std::ranges::copy(fragmentSources, std::back_inserter(sourcePaths));
     std::ranges::copy(computeSources, std::back_inserter(sourcePaths));
-    std::ranges::copy(geometrySources, std::back_inserter(sourcePaths));
+    std::ranges::copy(headerSources, std::back_inserter(sourcePaths));
 
     for (std::string &path: sourcePaths)
     {
@@ -166,7 +128,7 @@ void ShdeditWindow::AddFolderCallback(const std::string &folder)
     SelectCallback(sourcePaths);
 }
 
-Error ShdeditWindow::Execute(std::string &errorLog)
+Error ShdeditWindow::Execute()
 {
     if (!std::filesystem::is_directory(outputFolder))
     {
@@ -178,7 +140,7 @@ Error ShdeditWindow::Execute(std::string &errorLog)
         const std::string &file = files.at(i);
         const ShaderAsset::ShaderType kind = types.at(i);
         ShaderAsset shader;
-        const Error e = shader.Import(file);
+        Error e = shader.Import(file);
         if (e.Failed())
         {
             return e;
@@ -187,22 +149,22 @@ Error ShdeditWindow::Execute(std::string &errorLog)
         std::string suffix;
         switch (shader.type)
         {
-            case ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT:
-                suffix = "f";
+            case ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT:
+                suffix = "_f";
                 break;
-            case ShaderAsset::ShaderType::SHADER_KIND_VERTEX:
-                suffix = "v";
+            case ShaderAsset::ShaderType::SHADER_TYPE_VERTEX:
+                suffix = "_v";
                 break;
-            case ShaderAsset::ShaderType::SHADER_KIND_COMPUTE:
-                suffix = "c";
+            case ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE:
+                suffix = "_c";
                 break;
-            case ShaderAsset::ShaderType::SHADER_KIND_GEOMETRY:
-                suffix = "g";
+            case ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER:
+                suffix = "";
                 break;
         }
 
         const std::string filename = std::filesystem::path(file).stem().string();
-        std::string outputPath = std::format("{}/{}_{}.{}",
+        std::string outputPath = std::format("{}/{}{}.{}",
                                              outputFolder,
                                              filename,
                                              suffix,
@@ -216,7 +178,7 @@ Error ShdeditWindow::Execute(std::string &errorLog)
                                                          .string();
                 const std::filesystem::path finalOutputDirectory{outputFolder + "/" + relativePath};
                 std::filesystem::create_directories(finalOutputDirectory);
-                outputPath = std::format("{}/{}_{}.{}",
+                outputPath = std::format("{}/{}{}.{}",
                                          finalOutputDirectory.string(),
                                          filename,
                                          suffix,
@@ -224,12 +186,7 @@ Error ShdeditWindow::Execute(std::string &errorLog)
             }
         }
 
-        const Error writeError = shader.SaveToAssetEx(outputPath,
-                                                       enableOptimization,
-                                                       debugInfo,
-                                                       &errorLog,
-                                                       file,
-                                                       dumpBinaries);
+        const Error writeError = shader.SaveToAssetEx(outputPath);
         if (writeError.Failed())
         {
             return writeError;
@@ -274,16 +231,6 @@ void ShdeditWindow::Render()
         OpenFolderDialog(FILE_DIALOG_CALLBACK(BasePathCallback));
     }
     ImGui::EndDisabled();
-
-    ImGui::Dummy({1, 3});
-    ImGui::Separator();
-    ImGui::Dummy({1, 3});
-
-    (void)ImGui::Checkbox("Enable Optimization", &enableOptimization);
-    ImGui::SameLine();
-    (void)ImGui::Checkbox("Enable Debug Info", &debugInfo);
-    ImGui::SameLine();
-    (void)ImGui::Checkbox("Dump SPIR-V Binaries", &dumpBinaries);
 
     ImGui::Dummy({1, 3});
     ImGui::Separator();
@@ -344,10 +291,10 @@ void ShdeditWindow::Render()
                 }
                 ImGui::TableNextColumn();
                 const std::map<ShaderAsset::ShaderType, std::string> typeNames = {
-                    {ShaderAsset::ShaderType::SHADER_KIND_FRAGMENT, "Fragment"},
-                    {ShaderAsset::ShaderType::SHADER_KIND_VERTEX, "Vertex"},
-                    {ShaderAsset::ShaderType::SHADER_KIND_COMPUTE, "Compute"},
-                    {ShaderAsset::ShaderType::SHADER_KIND_GEOMETRY, "Geometry"},
+                    {ShaderAsset::ShaderType::SHADER_TYPE_FRAGMENT, "Fragment"},
+                    {ShaderAsset::ShaderType::SHADER_TYPE_VERTEX, "Vertex"},
+                    {ShaderAsset::ShaderType::SHADER_TYPE_COMPUTE, "Compute"},
+                    {ShaderAsset::ShaderType::SHADER_TYPE_INCLUDE_ONLY_HEADER, "Header"},
                 };
 
                 ImGui::PushItemWidth(150);
@@ -387,17 +334,13 @@ void ShdeditWindow::Render()
             ErrorMessage("No source files provided", "Error");
         } else
         {
-            std::string compileLog;
-            const Error e = Execute(compileLog);
+            const Error e = Execute();
             if (e.Ok())
             {
-                InfoMessage("Successfully compiled", "");
+                InfoMessage("Successfully saved shaders", "");
             } else
             {
-                ErrorMessage(std::format("Failed to compile shaders: {}\n\nCompiler "
-                                         "log:\n{}\n\nCompilation terminated.",
-                                         e,
-                                         compileLog.empty() ? "(empty)" : compileLog));
+                ErrorMessage(std::format("Failed to save shaders: {}", e));
             }
         }
     }

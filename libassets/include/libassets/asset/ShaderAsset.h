@@ -16,10 +16,10 @@ class ShaderAsset final: public Asset
 
         enum class ShaderType : uint8_t
         {
-            SHADER_KIND_FRAGMENT,
-            SHADER_KIND_VERTEX,
-            SHADER_KIND_COMPUTE,
-            SHADER_KIND_GEOMETRY,
+            SHADER_TYPE_FRAGMENT,
+            SHADER_TYPE_VERTEX,
+            SHADER_TYPE_COMPUTE,
+            SHADER_TYPE_INCLUDE_ONLY_HEADER,
         };
 
         ShaderAsset();
@@ -31,18 +31,9 @@ class ShaderAsset final: public Asset
         void Reset() override;
 
         [[nodiscard]] Error SaveToBuffer(DataWriter &writer) const override;
-        [[nodiscard]] Error SaveToBufferEx(DataWriter &writer,
-                                           bool enableOptimization,
-                                           bool debugInfo,
-                                           std::string *errorLog = nullptr,
-                                           const std::string &shaderFilename = "glsl_source") const;
+        void SaveToBufferEx(DataWriter &writer) const;
 
-        [[nodiscard]] Error SaveToAssetEx(const std::string &filePath,
-                                          bool enableOptimization,
-                                          bool debugInfo,
-                                          std::string *errorLog = nullptr,
-                                          const std::string &shaderFilename = "glsl_source",
-                                          bool dumpSpvBinary = false) const;
+        [[nodiscard]] Error SaveToAssetEx(const std::string &filePath) const;
 
         [[nodiscard]] Error Import(const std::string &filePath) override;
 
@@ -50,7 +41,7 @@ class ShaderAsset final: public Asset
         [[nodiscard]] uint8_t GetAssetTypeVersion() const override;
 
     private:
-        static constexpr uint8_t SHADER_ASSET_VERSION = 2;
+        static constexpr uint8_t SHADER_ASSET_VERSION = 3;
 
         std::string glsl;
 };

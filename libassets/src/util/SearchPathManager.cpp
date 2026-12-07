@@ -71,7 +71,7 @@ std::vector<std::string> SearchPathManager::ScanFolder(const std::string &direct
         {
             if (entry.is_regular_file())
             {
-                if (entry.path().extension() == extension)
+                if (entry.path().string().ends_with(extension))
                 {
                     files.push_back(entry.path().string());
                 }
